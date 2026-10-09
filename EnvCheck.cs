@@ -6,21 +6,24 @@ using Microsoft.Azure.Functions.Worker.Http;
 public class EnvCheck
 {
     [Function("EnvCheck")]
-    public HttpResponseData Run([HttpTrigger(AuthorizationLevel.Anonymous, "get")] HttpRequestData req)
+    public async Task<HttpResponseData> Run(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "get")] HttpRequestData req)
     {
-        // Build the response first, then write once (to avoid partial writes)
-        var sb = new StringBuilder();
+        var res = req.CreateResponse(HttpStatusCode.OK);
+        res.Headers.Add("Content-Type", "text/plain; charset=utf-8");
+
         try
         {
-            string secret   = System.Environment.GetEnvironmentVariable("JWT_SIGNING_SECRET") ?? "";
-            string issuer   = System.Environment.GetEnvironmentVariable("JWT_ISSUER") ?? "";
-            string audience = System.Environment.GetEnvironmentVariable("JWT_AUDIENCE") ?? "";
-            string minutes  = System.Environment.GetEnvironmentVariable("JWT_MINUTES") ?? "";
+            string secret   = Environment.GetEnvironmentVariable("JWT_SIGNING_SECRET") ?? "";
+            string issuer   = Environment.GetEnvironmentVariable("JWT_ISSUER") ?? "";
+            string audience = Environment.GetEnvironmentVariable("JWT_AUDIENCE") ?? "";
+            string minutes  = Environment.GetEnvironmentVariable("JWT_MINUTES") ?? "";
 
-            string fwr      = System.Environment.GetEnvironmentVariable("FUNCTIONS_WORKER_RUNTIME") ?? "";
-            string fev      = System.Environment.GetEnvironmentVariable("FUNCTIONS_EXTENSION_VERSION") ?? "";
-            string storage  = System.Environment.GetEnvironmentVariable("AzureWebJobsStorage") ?? "";
+            string fwr      = Environment.GetEnvironmentVariable("FUNCTIONS_WORKER_RUNTIME") ?? "";
+            string fev      = Environment.GetEnvironmentVariable("FUNCTIONS_EXTENSION_VERSION") ?? "";
+            string storage  = Environment.GetEnvironmentVariable("AzureWebJobsStorage") ?? "";
 
+            var sb = new StringBuilder();
             sb.AppendLine("ok=true");
             sb.AppendLine($"secretLen={secret.Length}");
             sb.AppendLine($"issuer='{issuer}'");
@@ -29,16 +32,16 @@ public class EnvCheck
             sb.AppendLine($"FUNCTIONS_WORKER_RUNTIME='{fwr}'");
             sb.AppendLine($"FUNCTIONS_EXTENSION_VERSION='{fev}'");
             sb.AppendLine($"AzureWebJobsStorageSet={(string.IsNullOrEmpty(storage) ? "false" : "true")}");
-        }
-        catch (System.Exception ex)
-        {
-            sb.Clear();
-            sb.Append("EnvCheck exception: ").Append(ex.ToString());
-        }
 
-        var res = req.CreateResponse(HttpStatusCode.OK);
-        res.Headers.Add("Content-Type", "text/plain; charset=utf-8");
-        res.WriteString(sb.ToString());
-        return res;
+            await res.WriteStringAsync(sb.ToString());
+            return res;
+        }
+        catch (Exception ex)
+        {
+            // Don’t hide it—return it (still text/plain).
+            res.StatusCode = HttpStatusCode.InternalServerError;
+            await res.WriteStringAsync("EnvCheck exception:\n" + ex);
+            return res;
+        }
     }
 }
