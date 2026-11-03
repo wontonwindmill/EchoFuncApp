@@ -22,6 +22,10 @@ public sealed class TalkRequest
     public string Moment { get; set; } = "";
     public string Knows { get; set; } = "";
     public string? Holds { get; set; }
+    /// <summary>Where the talk is set and who the visitor is, from the world's own file (else the language's default world).</summary>
+    public string? Setting { get; set; }
+    /// <summary>How the place's own name is to be written: "the town's name (Yúnlái)".</summary>
+    public string? TownName { get; set; }
     public string[] Examples { get; set; } = [];
     public TalkTask[] Tasks { get; set; } = [];
     public TalkWord[] Words { get; set; } = [];
@@ -67,12 +71,12 @@ public static class TalkPrompt
         var who = string.IsNullOrEmpty(r.Who) ? "someone" : r.Who;
         var holds = string.IsNullOrEmpty(r.Holds) ? "" : r.Holds + "\n";
         var sb = new StringBuilder();
-        sb.Append($"You are {who} {s.Place}\n\n");
+        sb.Append($"You are {who} {r.Setting ?? s.Place}\n\n");
         sb.Append($"Right now: {r.Moment}\n\n");
         sb.Append("Speak only your next reply: one to three short sentences, under 40 words, like the lines below. No em dashes, and no describing your own actions. Answer what they just said first, and follow a thread before changing the subject. Ask a question now and then, not every time.\n\n");
         sb.Append($"Language: the visitor is just starting {s.Language}. Write in English, and work in one or two of these {s.Language} words, {s.Script}, with no {s.Romanised} or translation after them. ");
         sb.Append($"Each goes only where its English meaning, in brackets, fits exactly: read the sentence with that English in its place, and if it sounds wrong, write the English instead: {glossed}. ");
-        sb.Append($"No other {s.Language} at all, {s.Kind}: names ({string.Join(", ", r.People)}) and {s.Town} in English, numbers in digits. ");
+        sb.Append($"No other {s.Language} at all, {s.Kind}: names ({string.Join(", ", r.People)}) and {r.TownName ?? s.Town} in English, numbers in digits. ");
         sb.Append($"At most three {s.Language} words in a reply, each on its own in a sentence that would read as natural English with its English meaning there instead; never two {s.Language} words side by side as if they made a {s.Language} phrase. ");
         sb.Append("Never point out which words they used: just answer what they meant. If they used a word a little wrong, use the right word naturally in your answer, without pointing it out.\n\n");
         sb.Append($"What you know and may talk about. Stick to it, and invent nothing else about the story or the people in it:\n{r.Knows}\n\n");
@@ -137,7 +141,7 @@ public static class TalkPrompt
         if (!Knows(r.World)) return "Unknown world.";
         if (string.IsNullOrWhiteSpace(r.Who) || Long(r.Who, 60)) return "Who is missing or too long.";
         if (r.People.Length > 40 || r.People.Any(p => Long(p, 60))) return "Too many people.";
-        if (Long(r.Moment, 3000) || Long(r.Knows, 4000) || Long(r.Holds, 1500)) return "The talk's setting is too long.";
+        if (Long(r.Moment, 3000) || Long(r.Knows, 4000) || Long(r.Holds, 1500) || Long(r.Setting, 1000) || Long(r.TownName, 200)) return "The talk's setting is too long.";
         if (r.Examples.Length > 20 || r.Examples.Any(e => Long(e, 400))) return "Too many example lines.";
         if (r.Tasks.Length is 0 or > 10 || r.Tasks.Any(t => string.IsNullOrWhiteSpace(t.Id) || Long(t.Id, 40) || Long(t.Text, 300) || Long(t.Check, 600) || Long(t.Tell, 600) || Long(t.Idea, 300)))
             return "The talk's tasks are missing or too long.";
