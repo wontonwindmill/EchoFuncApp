@@ -11,6 +11,10 @@ public sealed class IdTokenVerifier
         "https://accounts.google.com/.well-known/openid-configuration",
         new[] { "https://accounts.google.com", "accounts.google.com" });
 
+    public static readonly IdTokenVerifier Apple = new(
+        "https://appleid.apple.com/.well-known/openid-configuration",
+        new[] { "https://appleid.apple.com" });
+
     private readonly ConfigurationManager<OpenIdConnectConfiguration> _config;
     private readonly string[] _issuers;
 
@@ -22,7 +26,10 @@ public sealed class IdTokenVerifier
     }
 
     /// Returns the verified token's subject (the provider's stable user id).
-    public async Task<string> VerifyAsync(string idToken, string audience)
+    public Task<string> VerifyAsync(string idToken, string audience) => VerifyAsync(idToken, new[] { audience });
+
+    /// The same, for a token that may be for any of several audiences (Apple: the app, or the web's Services ID).
+    public async Task<string> VerifyAsync(string idToken, IEnumerable<string> audiences)
     {
         var config = await _config.GetConfigurationAsync(CancellationToken.None);
         var parameters = new TokenValidationParameters
@@ -32,7 +39,7 @@ public sealed class IdTokenVerifier
             ValidateIssuer = true,
             ValidIssuers = _issuers,
             ValidateAudience = true,
-            ValidAudience = audience,
+            ValidAudiences = audiences,
             ValidateLifetime = true,
             ClockSkew = TimeSpan.FromMinutes(2),
         };

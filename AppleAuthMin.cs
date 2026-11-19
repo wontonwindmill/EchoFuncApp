@@ -19,28 +19,28 @@ public class AuthAppleMin
         if (string.IsNullOrWhiteSpace(body))
             return await Json(req, HttpStatusCode.BadRequest, new { error = "Empty body" });
 
-        using var doc = JsonDocument.Parse(body);
-        if (!doc.RootElement.TryGetProperty("identityToken", out var tokenEl))
+        string? identityToken;
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            identityToken = doc.RootElement.TryGetProperty("identityToken", out var tokenEl) ? tokenEl.GetString() : null;
+        }
+        catch (JsonException) { return await Json(req, HttpStatusCode.BadRequest, new { error = "Invalid JSON" }); }
+
+        if (string.IsNullOrWhiteSpace(identityToken))
             return await Json(req, HttpStatusCode.BadRequest, new { error = "Missing identityToken" });
 
-        var identityToken = tokenEl.GetString();
-        if (string.IsNullOrWhiteSpace(identityToken))
-            return await Json(req, HttpStatusCode.BadRequest, new { error = "Empty identityToken" });
+        // The token must be Apple's, signed with Apple's published keys, for us, and in date. Its audience is the
+        // iOS app's bundle id, or (on the web, Ting Studio) the Services ID, if one is set.
+        string appleSub;
+        try { appleSub = await IdTokenVerifier.Apple.VerifyAsync(identityToken, AppleAudiences()); }
+        catch (SecurityTokenException) { return await Json(req, HttpStatusCode.Unauthorized, new { error = "Invalid Apple token" }); }
+        catch (ArgumentException) { return await Json(req, HttpStatusCode.Unauthorized, new { error = "Invalid Apple token" }); }
 
-        // 1) Decode Apple JWT payload (NO verification in phase 0)
-        var applePayload = DecodeJwtPayload(identityToken);
-        if (!applePayload.TryGetProperty("sub", out var subEl))
-            return await Json(req, HttpStatusCode.Unauthorized, new { error = "Apple token missing sub" });
-
-        var appleSub = subEl.GetString();
-        if (string.IsNullOrWhiteSpace(appleSub))
-            return await Json(req, HttpStatusCode.Unauthorized, new { error = "Invalid sub" });
-
-        // 2) "Find or create user"
-        // For phase 0, simplest is: treat appleSub as your userId
+        // The account is Apple's user id, as it always has been (so existing accounts are the same).
         var userId = $"apple:{appleSub}";
 
-        // 3) Mint YOUR access token (JWT)
+        // The app's own token for that account.
         var accessToken = MintAccessToken(userId);
 
         return await Json(req, HttpStatusCode.OK, new { accessToken, userId });
@@ -73,26 +73,14 @@ public class AuthAppleMin
         return new JwtSecurityTokenHandler().WriteToken(token);
     }
 
-    private static JsonElement DecodeJwtPayload(string jwt)
+    /// Who Apple's tokens may be for: the iOS app (APPLE_BUNDLE_ID, else its bundle id), and the web's Services ID
+    /// (APPLE_SERVICES_ID), if one is set.
+    private static string[] AppleAudiences()
     {
-        var parts = jwt.Split('.');
-        if (parts.Length != 3) throw new InvalidOperationException("Not a JWT");
-
-        var payload = parts[1];
-        payload = payload.Replace('-', '+').Replace('_', '/');
-
-        // Pad Base64
-        switch (payload.Length % 4)
-        {
-            case 2: payload += "=="; break;
-            case 3: payload += "="; break;
-        }
-
-        var bytes = Convert.FromBase64String(payload);
-        var json = Encoding.UTF8.GetString(bytes);
-
-        using var doc = JsonDocument.Parse(json);
-        return doc.RootElement.Clone();
+        var bundle = Environment.GetEnvironmentVariable("APPLE_BUNDLE_ID");
+        var services = Environment.GetEnvironmentVariable("APPLE_SERVICES_ID");
+        return new[] { string.IsNullOrWhiteSpace(bundle) ? "com.tinglanguagelearning.tingapp01" : bundle, services }
+            .Where(a => !string.IsNullOrWhiteSpace(a)).Select(a => a!).ToArray();
     }
 
     private static string GetEnv(string name)
