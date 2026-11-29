@@ -55,6 +55,16 @@ public class Talk
         if (talk is null) return await UpstreamResponses.Text(req, HttpStatusCode.BadRequest, "Empty body.");
         if (TalkPrompt.Problem(talk) is string problem) return await UpstreamResponses.Text(req, HttpStatusCode.BadRequest, problem);
 
+        // (Something said that sounds like they might hurt themselves: not answered. The app shows where to find help.)
+        if (await TalkSafety.Stop(talk, _cfg, _httpFactory, _log) is string how)
+        {
+            _log.LogWarning("Free talk stopped for safety ({How})", how);
+            var stop = req.CreateResponse(HttpStatusCode.OK);
+            stop.Headers.Add("Content-Type", "application/json; charset=utf-8");
+            await stop.WriteStringAsync("{\"safety\":\"crisis\"}");
+            return stop;
+        }
+
         var node = new JsonObject
         {
             ["model"] = Model,

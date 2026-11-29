@@ -33,6 +33,8 @@ public sealed class TalkRequest
     public TalkTurn[] Turns { get; set; } = [];
     public int Quiet { get; set; }
     public TalkAgain? Again { get; set; }
+    /// <summary>Who the world is for: how many of the test's levels the visitor knows already (0, a complete beginner; Chinese 1 to 6 are HSK 1 to 6 and 7 is HSK 7–9; Japanese 1 to 5 are JLPT N5 to N1).</summary>
+    public int Level { get; set; }
     public bool Stream { get; set; }
 }
 
@@ -70,14 +72,11 @@ public static class TalkPrompt
         });
         var who = string.IsNullOrEmpty(r.Who) ? "someone" : r.Who;
         var holds = string.IsNullOrEmpty(r.Holds) ? "" : r.Holds + "\n";
-        var sb = new StringBuilder();
+        var sb = new StringBuilder(TalkSafety.Rules);
         sb.Append($"You are {who} {r.Setting ?? s.Place}\n\n");
         sb.Append($"Right now: {r.Moment}\n\n");
         sb.Append("Speak only your next reply: one to three short sentences, under 40 words, like the lines below. No em dashes, and no describing your own actions. Answer what they just said first, and follow a thread before changing the subject. Ask a question now and then, not every time.\n\n");
-        sb.Append($"Language: the visitor is just starting {s.Language}. Write in English, and work in one or two of these {s.Language} words, {s.Script}, with no {s.Romanised} or translation after them. ");
-        sb.Append($"Each goes only where its English meaning, in brackets, fits exactly: read the sentence with that English in its place, and if it sounds wrong, write the English instead: {glossed}. ");
-        sb.Append($"No other {s.Language} at all, {s.Kind}: names ({string.Join(", ", r.People)}) and {r.TownName ?? s.Town} in English, numbers in digits. ");
-        sb.Append($"At most three {s.Language} words in a reply, each on its own in a sentence that would read as natural English with its English meaning there instead; never two {s.Language} words side by side as if they made a {s.Language} phrase. ");
+        sb.Append(Language(r, s, glossed));
         sb.Append("Never point out which words they used: just answer what they meant. If they used a word a little wrong, use the right word naturally in your answer, without pointing it out.\n\n");
         sb.Append($"What you know and may talk about. Stick to it, and invent nothing else about the story or the people in it:\n{r.Knows}\n\n");
         sb.Append($"What the visitor is here to do. They have this list; never mention it.\n{string.Join("\n", tasks)}\n");
@@ -86,6 +85,38 @@ public static class TalkPrompt
         sb.Append($"Lines in your voice:\n{string.Join("\n", r.Examples.Select(e => $"• \"{e}\""))}\n\n");
         sb.Append("Answer with JSON: {\"done\": the ids of tasks done in this turn, usually none: by the visitor's last message, or, for something to find out, by your reply telling it. Never one marked DONE. \"reply\": your words}. If that leaves no task to do, make your reply one short reaction to what they said, under 15 words: the written ending follows straight on.");
         return sb.ToString();
+    }
+
+    /// <summary>A level's name: "HSK 4", "JLPT N3".</summary>
+    private static string LevelName(string world, int n) => world == "ja" ? $"JLPT N{6 - n}" : n >= 7 ? "HSK 7–9" : $"HSK {n}";
+
+    /// <summary>
+    /// How much of the reply is in the language, by who the world is for (the app's engine/levels.ts): a beginner's
+    /// is English with a word or two of theirs in it; from HSK 3 (JLPT N4), it's in the language, at their level.
+    /// Chinese only for now: the app checks a Japanese reply's words against its glossary alone (the lists haven't
+    /// the inflected forms), so a Japanese world is spoken to as a beginner's whatever its level.
+    /// </summary>
+    private static string Language(TalkRequest r, Setting s, string glossed)
+    {
+        var level = r.World == "zh" ? Math.Max(0, Math.Min(7, r.Level)) : 0;
+        var names = $"names ({string.Join(", ", r.People)}) and {r.TownName ?? s.Town} as they're given here, numbers in digits";
+        if (level >= (r.World == "ja" ? 2 : 3))
+        {
+            var at = LevelName(r.World, level);
+            return $"Language: the visitor knows {s.Language} up to {at}. Speak in {s.Language}, {s.Script}, using only words at {at} or below, and these words they're learning, each where its meaning, in brackets, fits: {glossed}. " +
+                $"Where you'd need a word above {at} that isn't one of these, say that one word in English instead; never a whole phrase or sentence of English. No {s.Romanised} and no translation. Natural, everyday {s.Language}, the way you'd really say it to them; {names}. ";
+        }
+        if (level == 2 || (level == 1 && r.World == "ja"))
+        {
+            var at = LevelName(r.World, level);
+            return $"Language: the visitor knows a little {s.Language} ({at}). Say short, simple sentences in {s.Language}, {s.Script}, using only words at {at} or below and these words they're learning, each where its meaning, in brackets, fits: {glossed}. " +
+                $"Say anything harder in English. No {s.Romanised} and no translation; {names}. ";
+        }
+        var everyday = level == 1 ? $"Besides these, very common {LevelName(r.World, 1)} words (我们, 很, 这个, 好) may come in where they fit naturally. " : "";
+        return $"Language: the visitor is just starting {s.Language}. Write in English, and work in one or two of these {s.Language} words, {s.Script}, with no {s.Romanised} or translation after them. " +
+            $"Each goes only where its English meaning, in brackets, fits exactly: read the sentence with that English in its place, and if it sounds wrong, write the English instead: {glossed}. {everyday}" +
+            $"No other {s.Language} at all, {s.Kind}: names ({string.Join(", ", r.People)}) and {r.TownName ?? s.Town} in English, numbers in digits. " +
+            $"At most three {s.Language} words in a reply, each on its own in a sentence that would read as natural English with its English meaning there instead; never two {s.Language} words side by side as if they made a {s.Language} phrase. ";
     }
 
     /// <summary>A note for this turn: an idea sent as it is does its task; after a few quiet turns, an opening toward the next.</summary>
@@ -108,6 +139,7 @@ public static class TalkPrompt
     {
         if (r.Again is null) return null;
         var keep = r.Again.Spoken.Length > 0 ? $" You've already said this aloud, so start with exactly it: \"{string.Join(" ", r.Again.Spoken)}\"" : "";
+        if (r.World == "zh" && r.Level >= 3) return $"Say that again without {string.Join(", ", r.Again.Strange)}: those are above {LevelName(r.World, r.Level)}. Use simpler words, or English for that one word.{keep}";
         return $"Say that again with no {Settings[r.World].Language} except these words, each only where its meaning fits: {string.Join(", ", r.Words.Select(w => w.W))}. Not {string.Join(", ", r.Again.Strange)}.{keep}";
     }
 
